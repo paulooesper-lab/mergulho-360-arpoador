@@ -195,6 +195,7 @@ const shader = (vs, fs, o = {}) => new THREE.ShaderMaterial({ uniforms: U, verte
 const DIRV = 'varying vec3 vD; void main(){ vD=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }';
 const OUT = '\n#include <colorspace_fragment>\n';
 
+const PEDRAS = [];
 async function build() {
   let done = 0; const total = 10, step = p => p.then(v => { $('carga').style.width = ++done / total * 100 + '%'; return v; });
   const [pano, rockT, sandT] = await Promise.all([step(tex('pano.jpg')), step(tex('rocha.jpg', 1)), step(tex('areia.jpg', 1))]);
@@ -251,13 +252,13 @@ async function build() {
   under.add(new THREE.Mesh(fg, aqua(new THREE.MeshStandardMaterial({ map: sandT, roughness: 1 }), { sand: true, gain: .95 })));
 
   // pedras do costão (à esquerda, do lado da Pedra do Arpoador)
-  const rocks = [], rm = aqua(new THREE.MeshStandardMaterial({ map: rockT, roughness: .95 }), { tri: .55, gain: 1.1 });
+  const rocks = PEDRAS, rm = aqua(new THREE.MeshStandardMaterial({ map: rockT, roughness: .95 }), { tri: .55, gain: 1.1 });
   const rock = (x, z, r, sy = .7, dy = 0, det = phone ? 14 : 22) => {
     let g = new THREE.IcosahedronGeometry(1, det); g.deleteAttribute('uv'); g.deleteAttribute('normal'); g = mergeVertices(g, 1e-4);
     const p = g.attributes.position, k = rnd() * 90, v = new V3();
     for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const n = noise(v.x * 1.3 + k, v.y * 1.3, v.z * 1.3) * .62 + noise(v.x * 3.4 + k, v.y * 3.4, v.z * 3.4) * .24 + noise(v.x * 9 + k, v.y * 9, v.z * 9) * .07;
       v.multiplyScalar(.62 + n * .8); p.setXYZ(i, v.x * r, v.y * r * sy, v.z * r * (.85 + rnd() * 0)); }
-    g.computeVertexNormals(); const m = new THREE.Mesh(g, rm); m.position.set(x, floorY(x, z) + dy, z); m.rotation.y = rnd() * 6; m.updateMatrixWorld(true); under.add(m); rocks.push(m); return m;
+    g.computeVertexNormals(); const m = new THREE.Mesh(g, rm); m.position.set(x, floorY(x, z) + dy, z); m.rotation.y = rnd() * 6; m.updateMatrixWorld(true); under.add(m); m.userData.r = [r, r * sy]; rocks.push(m); return m;
   };
   for (const [x, z, r, s] of [[-10, -13, 4.6, .55], [-11, -20, 5.6, .62], [-10.5, -28, 5.8, .68], [-11.5, -37, 6.6, .7], [-9, -46, 5.5, .7], [10, -44, 4, .6]]) rock(x, z, r, s, -.4);
   for (const [x, z, r] of [[-4.6, -15.6, 1.25], [-5.4, -18, 1.5], [-3, -24.5, .55], [-5.2, -26.4, 1.5], [-4.4, -31, 1.2], [-5.4, -34.5, 1.7], [-3.6, -38.6, 1.1], [4.6, -19, .7], [6.5, -27, 1.2], [5.4, -35, 1], [1.6, -42, 1.3], [7.6, -33, .8], [-1.9, -13.6, .4], [2.6, -14.8, .35]]) rock(x, z, r, .75, 0, phone ? 9 : 14);
@@ -330,10 +331,11 @@ const rc = new THREE.Raycaster(), sph = new THREE.Sphere();
 function pick(r) { if (!U.uUnder.value) return null; let best = null, bd = 16; for (const h of hot) { const d = h.pos.distanceTo(rig.position); if (d < bd && r.ray.intersectsSphere(sph.set(h.pos, h.r * 1.1 + .1))) { best = h; bd = d; } } return best; }
 
 /* ---------- quadro no tempo T ---------- */
-const free = new V3(); let T = 0;
+// solto = instante em que a pessoa assumiu o nado: o passeio guiado para ali, os bichos continuam
+const free = new V3(); let T = 0, solto = null; const guiar = () => { free.set(0, 0, 0); solto = null; };
 function update(t) {
-  camPos(t, rig.position).add(free);
-  if (free.lengthSq() > 0) { rig.position.y = clamp(rig.position.y, floorY(rig.position.x, rig.position.z) + .5, -.45); }
+  camPos(solto ?? t, rig.position).add(free); if (solto != null && solto < DUR) rig.position.y += Math.sin((t - solto) * .9) * .06;
+  if (solto != null) { rig.position.y = clamp(rig.position.y, floorY(rig.position.x, rig.position.z) + .5, -.45); }
   U.uT.value = t; U.uCam.value.copy(rig.position); U.uDeep.value = smooth(1.5, 8, t);
   const inW = rig.position.y < waveH(rig.position.x, rig.position.z, t) - .02; U.uUnder.value = inW ? 1 : 0; under.visible = inW; above.visible = !inW;
   for (const fn of tick) fn(t);
@@ -358,19 +360,20 @@ function soundtrack(ac, t0 = 0, dest = ac.destination) {   // t0 = posição do 
 
 /* ---------- controles ---------- */
 let yaw = 0, pitch = -.06, playing = false, started = false, ac = null, snd = null, muted = false, last = 0;
-const el = renderer.domElement, keys = new Set(), ptr = new Map(); let moved = 0, pinch = 0, swim = false;
+const el = renderer.domElement, keys = new Set(), ptr = new Map(); let moved = 0, pinch = 0, swim = false, deitado = false, LW = innerWidth, LH = innerHeight, vw = 0, vh = 0;
+const loc = (x, y) => deitado ? [y, innerWidth - x] : [x, y];   // toque na tela -> ponto no palco girado
 const gyro = { on: false, q: new THREE.Quaternion(), yaw0: null };
-el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; });
+el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); ptr.set(e.pointerId, loc(e.clientX, e.clientY)); moved = 0; });
 el.addEventListener('pointermove', e => {
   const p = ptr.get(e.pointerId);
   if (!p) { if (!phone && started) { ndc(e); el.style.cursor = pick(rc) ? 'pointer' : 'grab'; } return; }
-  const dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
+  const [cx, cy] = loc(e.clientX, e.clientY), dx = cx - p[0], dy = cy - p[1]; p[0] = cx; p[1] = cy; moved += Math.abs(dx) + Math.abs(dy);
   if (ptr.size === 2) { const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoom((pinch - d) * .12); pinch = d; return; }
-  const k = camera.fov / innerHeight * Math.PI / 180; yaw += dx * k; if (!gyro.on) pitch = clamp(pitch + dy * k, -1.5, 1.5);
+  const k = camera.fov / LH * Math.PI / 180; yaw += dx * k; if (!gyro.on) pitch = clamp(pitch + dy * k, -1.5, 1.5);
 });
 const up = e => { if (!ptr.delete(e.pointerId)) return; pinch = 0; if (moved < 8 && started && e.type === 'pointerup') { ndc(e); show(pick(rc)); } };
 el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-function ndc(e) { rc.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera); }
+function ndc(e) { const [x, y] = loc(e.clientX, e.clientY); rc.setFromCamera(new THREE.Vector2(x / LW * 2 - 1, 1 - y / LH * 2), camera); }
 const zoom = d => { camera.fov = clamp(camera.fov + d, 35, 100); camera.updateProjectionMatrix(); };
 el.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY * .03); }, { passive: false });
 addEventListener('keydown', e => { if (!started) return; const k = e.key.toLowerCase(); if (k === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); toggle(); } if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 's', 'a', 'd'].includes(k) && e.target.tagName !== 'INPUT') keys.add(k); });
@@ -379,36 +382,59 @@ addEventListener('keyup', e => keys.delete(e.key.toLowerCase())); addEventListen
 // celular: vira a cabeça virando o aparelho
 const zee = new V3(0, 0, 1), q1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2), q0 = new THREE.Quaternion(), eu = new THREE.Euler();
 function onTilt(e) { if (e.alpha == null) return; const r = Math.PI / 180; eu.set(e.beta * r, e.alpha * r, -e.gamma * r, 'YXZ');
-  gyro.q.setFromEuler(eu).multiply(q1).multiply(q0.setFromAxisAngle(zee, -(screen.orientation?.angle || 0) * r));
+  gyro.q.setFromEuler(eu).multiply(q1).multiply(q0.setFromAxisAngle(zee, -((screen.orientation?.angle ?? window.orientation ?? 0) + (deitado ? 90 : 0)) * r));
   if (gyro.yaw0 == null) { eu.setFromQuaternion(gyro.q, 'YXZ'); gyro.yaw0 = eu.y; yaw = 0; } gyro.on = true; }
 async function askTilt() { try { if (typeof DeviceOrientationEvent === 'undefined') return; if (DeviceOrientationEvent.requestPermission && await DeviceOrientationEvent.requestPermission() !== 'granted') return; if (phone) addEventListener('deviceorientation', onTilt); } catch { } }
 
 function sound() { if (snd) { snd.disconnect(); snd = null; } if (!playing || muted) return; try { ac ||= new AudioContext(); ac.resume(); snd = soundtrack(ac, T); } catch { } }
 function toggle(v = !playing) { playing = v; $('play').textContent = v ? 'Pausar' : 'Continuar'; sound(); }
-function restart() { free.set(0, 0, 0); T = 0; show(null); toggle(true); }
-$('entrar').onclick = () => { askTilt(); started = true; document.body.classList.add('rodando'); restart(); };
+function restart() { guiar(); T = 0; dicaAte = 0; show(null); toggle(true); }
+$('entrar').onclick = () => { askTilt(); if (phone) deitar(); started = true; document.body.classList.add('rodando'); restart(); };
 $('play').onclick = () => toggle(); $('de-novo').onclick = restart;
 $('som').onclick = () => { muted = !muted; $('som').textContent = muted ? 'Ligar som' : 'Tirar som'; sound(); };
-$('tempo').oninput = e => { T = +e.target.value; free.set(0, 0, 0); if (T >= DUR) T = DUR - .01; show(null); sound(); };
+$('tempo').oninput = e => { T = +e.target.value; guiar(); if (T >= DUR) T = DUR - .01; show(null); sound(); };
 $('cheia').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch?.(() => { });
 for (const [ev, v] of [['pointerdown', true], ['pointerup', false], ['pointerleave', false], ['pointercancel', false]]) $('nadar').addEventListener(ev, () => swim = v);
+
+// celular: botões de movimento (o quadrado inteiro funciona como direcional) e tela deitada
+const nav = { x: 0, y: 0, v: 0 }; let dicaAte = 0;
+const dir = e => { const b = $('pad').getBoundingClientRect(), o = loc(b.left + b.width / 2, b.top + b.height / 2), p = loc(e.clientX, e.clientY), R = $('pad').offsetWidth / 2; let x = (p[0] - o[0]) / R, y = (o[1] - p[1]) / R; const l = Math.hypot(x, y);
+  if (l < .2) x = y = 0; else { const k = Math.min(1, l * 1.6) / l; x *= k; y *= k; } setNav(x, y); };
+const setNav = (x, y) => { nav.x = x; nav.y = y; $('p-c').classList.toggle('on', y > .38); $('p-t').classList.toggle('on', y < -.38); $('p-d').classList.toggle('on', x > .38); $('p-e').classList.toggle('on', x < -.38); };
+$('pad').addEventListener('pointerdown', e => { e.preventDefault(); $('pad').setPointerCapture(e.pointerId); dir(e); }); $('pad').addEventListener('pointermove', e => { if ($('pad').hasPointerCapture(e.pointerId)) dir(e); });
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('pad').addEventListener(ev, () => setNav(0, 0));
+for (const [id, v] of [['s-c', 1], ['s-b', -1]]) { const b = $(id), set = w => { nav.v = w; b.classList.toggle('on', !!w); }; b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); set(v); }); for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => set(0)); }
+addEventListener('contextmenu', e => { if (phone) e.preventDefault(); }); addEventListener('blur', () => { setNav(0, 0); nav.v = 0; });
+async function deitar() { try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch { } size(); }
+if (phone) { document.body.classList.add('toque'); $('dica').textContent = 'Agora é com você: use as setas para nadar'; if (!document.documentElement.requestFullscreen) $('cheia').hidden = true; }
 
 // óculos VR
 navigator.xr?.isSessionSupported?.('immersive-vr').then(ok => { if (!ok) return; renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local'); $('vr').hidden = false;
   $('vr').onclick = async () => { try { const s = await navigator.xr.requestSession('immersive-vr'); await renderer.xr.setSession(s); if (!started) $('entrar').click(); s.addEventListener('select', () => { gaze(); show(pick(rc)); }); } catch (e) { $('aviso').textContent = 'O modo VR não abriu neste aparelho.'; } }; }).catch(() => { });
 function gaze() { camera.getWorldPosition(A); camera.getWorldDirection(B); rc.set(A, B); }
 
-function size() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); } addEventListener('resize', size); size();
+function size() {   // celular em pé: o palco inteiro gira 90 graus, então a cena sempre aparece deitada
+  vw = innerWidth; vh = innerHeight;
+  deitado = phone && innerHeight > innerWidth; LW = deitado ? innerHeight : innerWidth; LH = deitado ? innerWidth : innerHeight;
+  const s = $('palco').style; s.width = LW + 'px'; s.height = LH + 'px'; s.transform = deitado ? `translateX(${innerWidth}px) rotate(90deg)` : '';
+  renderer.setSize(LW, LH); camera.aspect = LW / LH; camera.updateProjectionMatrix(); } addEventListener('resize', size); size();
 let gazeOn = null, gazeT = 0;
 function loop(ms) {
   if (window.exporting) return; const dt = Math.min((ms - last) / 1000 || 0, .1); last = ms;
   if (playing) T += dt;
   if (!renderer.xr.isPresenting) {
+    if (vw !== innerWidth || vh !== innerHeight) size();   // alguns celulares avisam o giro antes de atualizar o tamanho
     if (gyro.on) { camera.quaternion.setFromAxisAngle(A.set(0, 1, 0), yaw - gyro.yaw0).multiply(gyro.q); } else camera.rotation.set(pitch, yaw, 0, 'YXZ');
   } else { gaze(); const h = pick(rc); if (h !== gazeOn) { gazeOn = h; gazeT = ms; } else if (h && h !== picked && ms - gazeT > 1100) show(h); }
-  const livre = T > DUR; document.body.classList.toggle('livre', livre && started);
-  if (livre && playing) { let fw = (keys.has('w') || keys.has('arrowup') || swim) - (keys.has('s') || keys.has('arrowdown')), sd = (keys.has('d') || keys.has('arrowright')) - (keys.has('a') || keys.has('arrowleft'));
-    if (fw || sd) { camera.getWorldDirection(A); B.crossVectors(A, camera.up).normalize(); free.addScaledVector(A, fw * dt * 1.1).addScaledVector(B, sd * dt * .8); free.clamp(new V3(-3.5, -3, -7), new V3(6, 2.5, 14)); } }
+  const nado = started && T > DIVE + 1.8, cl = document.body.classList; cl.toggle('nado', nado); cl.toggle('livre', started && T > DUR);
+  if (nado && !dicaAte) dicaAte = ms + 7000; cl.toggle('dica', nado && ms < dicaAte);
+  if (nado) { let fw = (keys.has('w') || keys.has('arrowup') || swim) - (keys.has('s') || keys.has('arrowdown')) + nav.y, sd = (keys.has('d') || keys.has('arrowright')) - (keys.has('a') || keys.has('arrowleft')) + nav.x;
+    if (fw || sd || nav.v) { solto ??= T; if (picked) pickedAt = Math.min(pickedAt, ms - 3000); camera.getWorldDirection(A); B.crossVectors(A, camera.up).normalize(); const c = camPos(solto), a = c.clone().add(free), p = a.clone();
+      p.addScaledVector(A, fw * dt * 1.5).addScaledVector(B, sd * dt * 1.1); p.y += nav.v * dt * .9;
+      for (const m of PEDRAS) { const [r, h] = m.userData.r, x = (p.x - m.position.x) / (r * 1.05 + .3), y = (p.y - m.position.y) / (h * 1.05 + .3), z = (p.z - m.position.z) / (r * .9 + .3), l = Math.hypot(x, y, z);
+        if (l < 1 && l > .01) { const k = Math.min((1 / l - 1), dt * 3); p.x += (p.x - m.position.x) * k; p.y += (p.y - m.position.y) * k; p.z += (p.z - m.position.z) * k; } }
+      const lim = (v, lo, hi, o) => clamp(v, Math.min(lo, o), Math.max(hi, o));   // limites do cenário, sem pulo se já estiver fora
+      p.x = lim(p.x, END.x - 3.5, END.x + 6, a.x); p.z = lim(p.z, END.z - 7, -9, a.z); p.y = clamp(p.y, floorY(p.x, p.z) + .5, -.45); free.copy(p).sub(c); } }
   update(T); if (document.activeElement !== $('tempo')) $('tempo').value = Math.min(T, DUR);
   if (picked) { const d = picked.pos.distanceTo(rig.position); if (ms - pickedAt > 7000 || !U.uUnder.value) show(null); else { A.subVectors(picked.pos, rig.position).normalize(); const k = Math.min(d, 2.4); label.position.copy(rig.position).addScaledVector(A, k); label.position.y += k * .27; label.scale.set(k * .62, k * .242, 1); } }
   renderer.render(scene, camera);
@@ -417,7 +443,7 @@ function loop(ms) {
 /* ---------- exportar o vídeo 360 (só no servidor local) ---------- */
 window.exportar = async ({ w = 3840, fps = 30, de = 0, ate = DUR, face = 2048, mbps = 45, nome = 'mergulho', quadro = false } = {}) => {
   window.exporting = true; const h = w / 2, send = (n, b, a) => fetch(`/salvar?nome=${n}&anexar=${a ? 1 : 0}`, { method: 'POST', body: b });
-  free.set(0, 0, 0); show(null); renderer.setPixelRatio(1); renderer.setSize(w, h, false);
+  guiar(); show(null); renderer.setPixelRatio(1); renderer.setSize(w, h, false);
   const rt = new THREE.WebGLCubeRenderTarget(face, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), cc = new THREE.CubeCamera(.05, 900, rt); scene.add(cc);
   const fs = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: { c: { value: rt.texture } }, vertexShader: 'varying vec2 u; void main(){ u=uv; gl_Position=vec4(position.xy,0.,1.); }',
     fragmentShader: `uniform samplerCube c; varying vec2 u; void main(){ float a=(u.x-.5)*6.2831853, b=(u.y-.5)*3.1415927; gl_FragColor=vec4(textureCube(c,vec3(sin(a)*cos(b),sin(b),-cos(a)*cos(b))).rgb,1.);${OUT}}`, depthTest: false }));

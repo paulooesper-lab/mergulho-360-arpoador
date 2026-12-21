@@ -10,10 +10,11 @@
 <style>
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;overflow:hidden;background:#04303a;color:#fff;font:16px/1.5 Archivo,system-ui,sans-serif}
-#tela{position:fixed;inset:0;background:#0b5f78 url(pano.jpg) 50% 50%/auto 230%}
+#palco{position:fixed;left:0;top:0;width:100%;height:100%;overflow:hidden;transform-origin:0 0}
+#tela{position:absolute;inset:0;background:#0b5f78 url(pano.jpg) 50% 50%/auto 230%}
 #tela canvas{display:block;touch-action:none;cursor:grab;opacity:0;transition:opacity .6s}
 .rodando #tela canvas{opacity:1}
-#capa{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;gap:14px;padding:clamp(20px,5vw,64px);background:linear-gradient(transparent 25%,#032b35e6 85%)}
+#capa{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;gap:14px;padding:clamp(20px,5vw,64px);background:linear-gradient(transparent 25%,#032b35e6 85%)}
 .rodando #capa{display:none}
 h1{margin:0;font-size:clamp(38px,7vw,84px);line-height:.98;font-weight:800;font-stretch:115%;max-width:11em;text-wrap:balance}
 #capa p{margin:0;max-width:34em;font-size:17px}
@@ -21,17 +22,27 @@ button{font:600 16px Archivo,system-ui,sans-serif;min-height:44px;padding:8px 18
 button:hover{background:#116579}button:focus-visible,input:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
 #entrar{background:#ffd23f;color:#06313a;font-size:20px;min-height:56px;padding:10px 32px}#entrar:disabled{background:#9fb9bd;cursor:progress}
 #barra{width:min(320px,70vw);height:6px;border-radius:3px;background:#ffffff40}#carga{height:100%;width:0;border-radius:3px;background:#ffd23f;transition:width .3s}
-#painel{position:fixed;left:0;right:0;bottom:0;display:none;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;background:linear-gradient(transparent,#032b35cc)}
+#painel{position:absolute;left:0;right:0;bottom:0;display:none;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;background:linear-gradient(transparent,#032b35cc)}
 .rodando #painel{display:flex}
 #tempo{flex:1 1 160px;accent-color:#ffd23f;height:44px}
-#nadar,#dica{display:none}.livre #nadar{display:block;touch-action:none;user-select:none}
-.livre #dica{display:block;position:fixed;top:14px;left:50%;transform:translateX(-50%);width:max-content;max-width:92vw;margin:0;padding:8px 16px;border-radius:10px;background:#032b35cc}
+#nadar,#dica,#pad,#sobe{display:none}.livre #nadar{display:block;touch-action:none;user-select:none}
+.dica #dica{display:block;position:absolute;top:14px;left:50%;transform:translateX(-50%);width:max-content;max-width:92%;margin:0;padding:8px 16px;border-radius:10px;background:#032b35cc}
+#pad,#sobe{position:absolute;bottom:76px;gap:4px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#pad{left:18px;width:164px;height:164px;grid-template:repeat(3,1fr)/repeat(3,1fr)}#sobe{right:18px;grid-template-rows:1fr 1fr;gap:12px}
+.toque.nado #pad,.toque.nado #sobe{display:grid}.toque #nadar{display:none!important}
+#pad button,#sobe button{padding:0;background:#032b3599;border:2px solid #ffffff80;pointer-events:none;display:grid;place-items:center;-webkit-tap-highlight-color:transparent}
+#sobe button{width:84px;height:62px;pointer-events:auto;touch-action:none;font-size:15px}#pad .on,#sobe .on{background:#ffd23f;border-color:#ffd23f;color:#06313a}
+#pad svg{width:24px;height:24px;fill:currentColor}
+#p-c{grid-area:1/2}#p-e{grid-area:2/1}#p-d{grid-area:2/3}#p-t{grid-area:3/2}
+.toque #painel{flex-wrap:nowrap;padding:8px 14px}.toque #painel button{font-size:14px;padding:8px 12px;white-space:nowrap;flex:none}.toque #tempo{flex:1 1 40px}
+.toque h1{font-size:46px}.toque #capa{padding:22px 32px;gap:10px}.toque #capa p{font-size:16px}
 #aviso{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 [hidden]{display:none!important}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
+<div id="palco">
 <div id="tela"></div>
 <main id="capa">
   <h1>Mergulho no Arpoador</h1>
@@ -39,13 +50,21 @@ button:hover{background:#116579}button:focus-visible,input:focus-visible{outline
   <button id="entrar" disabled>Carregando</button>
   <div id="barra"><div id="carga"></div></div>
 </main>
-<p id="dica">Mergulho livre: nade com W, A, S, D ou segure Nadar</p>
+<p id="dica">Agora é com você: nade com W, A, S e D</p>
+<div id="pad" role="group" aria-label="Nadar">
+  <button id="p-c" tabindex="-1" aria-label="Para a frente"><svg viewBox="0 0 24 24"><path d="M12 5l9 14H3z"/></svg></button>
+  <button id="p-e" tabindex="-1" aria-label="Para a esquerda"><svg viewBox="0 0 24 24"><path d="M5 12l14-9v18z"/></svg></button>
+  <button id="p-d" tabindex="-1" aria-label="Para a direita"><svg viewBox="0 0 24 24"><path d="M19 12L5 3v18z"/></svg></button>
+  <button id="p-t" tabindex="-1" aria-label="Para trás"><svg viewBox="0 0 24 24"><path d="M12 19L3 5h18z"/></svg></button>
+</div>
+<div id="sobe" role="group" aria-label="Profundidade"><button id="s-c">Subir</button><button id="s-b">Descer</button></div>
 <div id="painel">
   <button id="play">Pausar</button><button id="de-novo">Recomeçar</button>
   <input id="tempo" type="range" min="0" max="40" step="0.1" value="0" aria-label="Momento do mergulho">
   <button id="nadar">Nadar</button><button id="som">Tirar som</button><button id="vr" hidden>Óculos VR</button><button id="cheia">Tela cheia</button>
 </div>
 <p id="aviso" role="status"></p>
-<script type="module" src="mergulho.js"></script>
+</div>
+<script type="module" src="mergulho.js?v=2"></script>
 </body>
 </html>
