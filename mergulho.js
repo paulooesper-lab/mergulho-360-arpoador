@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+// cardumes: menos triângulos por peixe (a textura não muda); se a biblioteca não vier, usa a malha original
+const enxugar = import('https://cdn.jsdelivr.net/npm/meshoptimizer@0.22.0/meshopt_simplifier.module.js').then(async m => { await m.MeshoptSimplifier.ready; return m.MeshoptSimplifier; }).catch(() => null);
 const V3 = THREE.Vector3, DUR = 40, DIVE = 11;
 const $ = id => document.getElementById(id);
 const phone = matchMedia('(pointer:coarse)').matches;
@@ -229,7 +231,8 @@ async function solo(id, routeFn, size, { lag = 0, off = [0, 0, 0], bank = 0, pou
   return o;
 }
 async function school(id, routeFn, n, size, [rx, ry, rz], casa = null, amp = .22) {   // casa: um ponto fixo por peixe, junto da pedra
-  const { geo, mat } = await cache(id), g = geo.clone(), F = [];
+  const { geo, mat } = await cache(id), g = geo.clone(), F = [], S = await enxugar, alvo = 3 * Math.round((size > .3 ? 7000 : 3600) * (phone ? .65 : 1));
+  if (S && g.index && g.index.count > alvo) { const [ix] = S.simplify(new Uint32Array(g.index.array), g.attributes.position.array, 3, alvo, .02); g.setIndex(new THREE.BufferAttribute(ix, 1)); (window.malhas ||= {})[id] = ix.length / 3; }
   for (let i = 0; i < n; i++) { let x, y, z; do { x = rnd() * 2 - 1; y = rnd() * 2 - 1; z = rnd() * 2 - 1; } while (x * x + y * y + z * z > 1);
     F.push({ o: casa ? casa[i] : new V3(x * rx, y * ry, z * rz), ph: rnd() * 6.3, s: size * (.75 + rnd() * .5), w: .4 + rnd() * .5 }); if (casa) hot.push(F[i].h = { pos: new V3().copy(casa[i]), r: size * .7, id }); }
   g.setAttribute('aPh', new THREE.InstancedBufferAttribute(new Float32Array(F.map(q => q.ph)), 1));
@@ -496,9 +499,11 @@ function size() {   // celular em pé: o palco inteiro gira 90 graus, então a c
   deitado = phone && innerHeight > innerWidth; LW = deitado ? innerHeight : innerWidth; LH = deitado ? innerWidth : innerHeight;
   const s = $('palco').style; s.width = LW + 'px'; s.height = LH + 'px'; s.transform = deitado ? `translateX(${innerWidth}px) rotate(90deg)` : '';
   renderer.setSize(LW, LH); camera.aspect = LW / LH; camera.updateProjectionMatrix(); } addEventListener('resize', size); size();
-let gazeOn = null, gazeT = 0;
+let gazeOn = null, gazeT = 0, nq = 0, tq = 0, pr = renderer.getPixelRatio();
 function loop(ms) {
   if (window.exporting) return; const dt = Math.min((ms - last) / 1000 || 0, .1); last = ms;
+  // aparelho lento: baixa um pouco a nitidez até ficar fluido (mede a cada 45 quadros, só com a aba visível)
+  if (started && !document.hidden && !renderer.xr.isPresenting) { tq += dt; if (++nq === 45) { if (tq / nq > 1 / 40 && tq / nq < .09 && pr > .75) { pr = Math.max(.75, pr * .85); renderer.setPixelRatio(pr); size(); } nq = tq = 0; window.nitidez = pr; } } else nq = tq = 0;
   if (playing) T += dt;
   if (!renderer.xr.isPresenting) {
     if (vw !== innerWidth || vh !== innerHeight) size();   // alguns celulares avisam o giro antes de atualizar o tamanho
@@ -549,6 +554,7 @@ window.exportarSom = async () => {
 window.ver = (t, y = 0, p = 0) => { playing = false; T = t; yaw = y; pitch = p; if (snd) { snd.disconnect(); snd = null; } update(t); return rig.position.toArray().map(v => v.toFixed(2)) + ' under ' + U.uUnder.value; };
 
 // foto de perto de um animal, para conferir a anatomia: foto('raia_borboleta', [0,1.5,1], 35)
+window.cena = { under, scene, renderer };
 window.giro = id => { const h = hot.find(q => q.id === id); const o = under.children.find(c => c.position === h.pos); return o.rotation.toArray().slice(0, 3).map(v => v.toFixed(2)).join(); };
 window.foto = (id, d, t = 20, n = 0) => { window.exporting = true; update(t); const h = hot.filter(q => q.id === id)[n]; rig.position.copy(h.pos).add(A.set(...d)); U.uCam.value.copy(rig.position); for (const fn of tick) fn(t); rig.position.copy(h.pos).add(A.set(...d)); camera.up.set(0, 1, 0); camera.lookAt(h.pos); renderer.render(scene, camera); return h.pos.toArray().map(v => v.toFixed(2)).join(); };
 build().then(() => { for (const t of [20, 12, 0]) { update(t); renderer.render(scene, camera); } $('entrar').disabled = false; $('entrar').textContent = 'Mergulhar'; $('barra').hidden = true; window.pronto = true; renderer.setAnimationLoop(loop); })
