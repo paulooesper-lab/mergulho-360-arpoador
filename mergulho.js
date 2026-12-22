@@ -1,7 +1,7 @@
 // Mergulho 360 no Arpoador. Tudo depende só do tempo T (segundos), então a página e o vídeo saem iguais.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const V3 = THREE.Vector3, DUR = 40, DIVE = 11;
 const $ = id => document.getElementById(id);
@@ -48,32 +48,32 @@ vec3 agua(vec3 col, vec3 w){ vec3 v=w-cameraPosition; float d=length(v);
 `;
 
 /* material iluminado que recebe cáusticas e neblina da água */
-function aqua(mat, { move = '', tri = 0, sand = false, inst = false, gain = 1 } = {}) {
+function aqua(mat, { move = '', tri = 0, sand = false, inst = false, gain = 1, pele = '' } = {}) {
   mat.onBeforeCompile = s => {
     Object.assign(s.uniforms, U, { uPh: { value: mat.userData.ph || 0 } });
-    s.vertexShader = 'varying vec3 vW, vNW; uniform float uT, uPh;\n' + (inst ? 'attribute float aPh;\n' : '') + s.vertexShader
+    s.vertexShader = 'varying vec3 vW, vNW; varying vec4 vL; uniform float uT, uPh;\n' + (inst ? 'attribute float aPh;\n' : '') + s.vertexShader
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        { vec3 p=transformed; float ph=${inst ? 'aPh' : 'uPh'}; ${move} transformed=p; }`)
+        { vec3 p=transformed; vL=vec4(position,objectNormal.y); float ph=${inst ? 'aPh' : 'uPh'}; ${move} transformed=p; }`)
       .replace('#include <project_vertex>', `vec4 wp=vec4(transformed,1.); vec3 nw=objectNormal;
         #ifdef USE_INSTANCING
         wp=instanceMatrix*wp; nw=mat3(instanceMatrix)*nw;
         #endif
         vW=(modelMatrix*wp).xyz; vNW=mat3(modelMatrix)*nw;
         #include <project_vertex>`);
-    s.fragmentShader = 'varying vec3 vW, vNW;\n' + GLSL + s.fragmentShader
+    s.fragmentShader = 'varying vec3 vW, vNW; varying vec4 vL;\n' + GLSL + s.fragmentShader
       .replace('#include <map_fragment>', tri ? `
         { vec3 b=pow(abs(normalize(vNW)),vec3(4.)); b/=b.x+b.y+b.z; vec3 q=vW*${f(tri)};
           vec3 c=texture2D(map,q.zy).rgb*b.x+texture2D(map,q.xz).rgb*b.y+texture2D(map,q.xy).rgb*b.z;
           diffuseColor.rgb*=c*(.55+.9*fbm(vW.xz*.9+vW.y)); }`
         : sand ? `
         { vec3 a=texture2D(map,vW.xz*.42).rgb, b=texture2D(map,vW.zx*.13+.37).rgb;
-          diffuseColor.rgb*=mix(a,b,.35)*(.72+.5*fbm(vW.xz*.5)); }` : '#include <map_fragment>')
+          diffuseColor.rgb*=mix(a,b,.35)*(.72+.5*fbm(vW.xz*.5)); }` : '#include <map_fragment>\n' + pele)
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
         { float up=smoothstep(-.1,.8,normalize(vNW).y), dep=exp(vW.y*.13);
           gl_FragColor.rgb*=${f(gain)}*(.55+caus(vW.xz+vW.y*.35)*2.1*up*dep);
           gl_FragColor.rgb=cor(agua(gl_FragColor.rgb,vW)); }`);
   };
-  mat.customProgramCacheKey = () => move + tri + sand + inst + gain;
+  mat.customProgramCacheKey = () => move + tri + sand + inst + gain + pele;
   return mat;
 }
 
@@ -115,15 +115,18 @@ function route(keys, orb) {
     return o;
   };
 }
-const RAY_Z = -29.6, rayY = floorY(2.2, RAY_Z) + .07;
+const RAY_Z = -29.6, rayY = Math.max(...[-1, -.6, -.3, 0, .3, .6, 1].flatMap(x => [-.4, 0, .45].map(z => floorY(2.2 + x, RAY_Z + z) - .15 * z + Math.abs(x) * .02))) + .045;   // pousada, acompanhando a inclinação da areia
 const ROUTES = {
   tartaruga: route([[12, 4.6, -1.4, -25], [16.5, 2.5, -1.7, -20.4], [20, .95, -1.95, -19.5], [24, .95, -1.75, -23.4], [28.5, .9, -1.2, -28.4], [34, -1.4, -1.1, -34.6], [40, -3, -1.5, -40.5]], [3.6, -1.7, .2, 4.2]),
   chita: route([[20, 11, -2.2, -31], [26, 4, -1.35, -28.6], [29.5, .2, -1.15, -30], [34, -3.6, -1.6, -34.4], [40, -3.4, -2.3, -43]], [5.6, -1.9, -.17, 1.2]),
   borboleta: route([[0, 2.2, rayY, RAY_Z], [28, 2.2, rayY, RAY_Z], [30, 2, rayY + .5, RAY_Z - .5], [33, .9, -3.4, -32.9], [36.4, .1, -2.85, -35.6], [40, .5, -2.7, -39.4]], [3.4, -3.6, .22, .4]),
   marimbas: route([[10, 8, -1.3, -21], [17, 2.4, -1.25, -18.3], [22, -1.6, -1.25, -21.6], [30, 1.8, -1.4, -30.5], [40, 3.4, -1.9, -38]], [4.4, -1.6, .26, 2.6]),
+  corcorocas: T => new V3(4 + Math.cos(T * .2) * .7, -2.75 + Math.sin(T * .37) * .2, -30.6 + Math.sin(T * .2) * 1.6),
+  garoupa: (t, v = new V3()) => v.set(-3.05 + Math.cos(t * .16) * .5, -3.35 + Math.sin(t * .23) * .12, -27.9 + Math.sin(t * .16) * 1.15),
   sarg1: T => new V3(-2.9 + Math.cos(T * .33) * .9, -1.95 + Math.sin(T * .5) * .2, -16.8 + Math.sin(T * .33) * 1.5),
   sarg2: T => new V3(-3 + Math.cos(-T * .28 + 2) * 1.2, -2.5 + Math.sin(T * .4) * .3, -34 + Math.sin(-T * .28 + 2) * 1.9),
 };
+{ const nado = ROUTES.borboleta; ROUTES.borboleta = (t, o) => t < 28 ? o.set(2.2, rayY, RAY_Z) : nado(t, o); }   // descansa na areia até 28 s
 const INFO = {
   raia_borboleta: ['Raia-borboleta', 'Gymnura altavela', 'Criticamente ameaçada. Quatro foram filmadas no próprio Arpoador em março de 2025. Pode passar de 2 m de largura.'],
   raia_chita: ['Raia-chita', 'Aetobatus narinari', 'Comum nos mergulhos das Ilhas Cagarras, em frente a Ipanema.'],
@@ -131,12 +134,61 @@ const INFO = {
   sargentinho: ['Sargentinho', 'Abudefduf saxatilis', 'Listrado e curioso, vive em grupos perto das pedras das ilhas do Rio.'],
   marimba: ['Marimbá', 'Diplodus argenteus', 'Prateado, com uma mancha preta perto da cauda. Anda em cardume no costão.'],
   moreia: ['Moreia-pintada', 'Gymnothorax moringa', 'Fica nas frestas das pedras. Abre e fecha a boca para respirar, não para ameaçar.'],
+  garoupa: ['Garoupa-verdadeira', 'Epinephelus marginatus', 'Moradora das tocas do costão. Ameaçada pela pesca. Nasce fêmea e pode virar macho quando cresce.'],
+  frade: ['Paru ou frade', 'Pomacanthus paru', 'Registrado nas Ilhas Cagarras. Costuma nadar em dupla em volta das pedras.'],
+  jaguareca: ['Jaguareçá', 'Holocentrus adscensionis', 'O olho grande é para a noite, quando sai para caçar. De dia fica perto das tocas.'],
+  corcoroca: ['Corcoroca', 'Haemulon aurolineatum', 'Uma das espécies mais comuns nos arquipélagos do Rio. Anda em cardume junto das pedras.'],
+  donzelinha: ['Donzelinha', 'Stegastes fuscus', 'Pequena e brava: defende o seu canteiro de algas na pedra.'],
+  borboleta_listrado: ['Peixe-borboleta-listrado', 'Chaetodon striatus', 'Anda quase sempre em casal, beliscando pequenos animais nas pedras.'],
+  ourico: ['Ouriço-do-mar', 'Echinometra lucunter', 'Raspa a pedra com os dentes e cava a própria toca. Cuidado onde pisa!'],
   polvo: ['Polvo-comum', 'Octopus vulgaris', 'Muda de cor e textura para sumir entre as pedras.'],
 };
+/* raias: boca e cinco pares de brânquias ficam na barriga */
+const FENDAS = (x0, x1, z0, z1, w, boca, bw) => `if(vL.w<0.){ vec2 q=vec2(abs(vL.x),vL.z); float e=0.;
+  for(int i=0;i<5;i++){ float k=float(i)/4.; vec2 c=vec2(mix(${f(x0)},${f(x1)},k),mix(${f(z0)},${f(z1)},k)), r=q-c; r.y+=r.x*.35; e=max(e,(1.-smoothstep(.0014,.0042,abs(r.y)))*(1.-smoothstep(${f(w * .7)},${f(w)},abs(r.x)))); }
+  float by=vL.z-${f(boca)}+q.x*q.x*4.; e=max(e,(1.-smoothstep(.0025,.0065,abs(by)))*(1.-smoothstep(${f(bw * .8)},${f(bw)},q.x)));
+  e=max(e,(1.-smoothstep(.004,.009,length((q-vec2(${f(bw * .75)},${f(boca + .025)}))*vec2(.7,1.)))));
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.10,.035,.03),e*.85); }`;
+const PELE = {
+  raia_chita: 'if(vL.w<0.) diffuseColor.rgb*=1.5; ' + FENDAS(.075, .058, .335, .215, .022, .405, .045),
+  raia_borboleta: `{ float s=abs(vL.x)*2.; vec2 q=vL.xz; vec3 c;
+    float m=fbm(q*22.), g=vn(q*95.), v=vn(q*46.+m*3.);
+    if(vL.w>=0.){ c=mix(vec3(.085,.052,.030),vec3(.235,.155,.092),smoothstep(.1,.95,m*.6+vn(q*9.)*.4)); c*=.7+.6*g; c=mix(c,vec3(.33,.25,.17),smoothstep(.5,1.,vn(q*60.+m*2.))*.3); c*=1.-.4*smoothstep(.62,.95,vn(q*38.+7.));
+      c*=1.-.22*exp(-q.x*q.x*900.); float sp=1.-smoothstep(.006,.012,length((vec2(abs(q.x),q.y)-vec2(.047,.158))*vec2(1.,.65))); c=mix(c,vec3(.012),sp);
+      if(q.y<-.262&&abs(q.x)<.013) c=mix(c,vec3(.48,.40,.30),smoothstep(-.2,.35,sin(q.y*150.))*.8); }
+    else { c=mix(vec3(.80,.74,.66),vec3(.62,.43,.34),smoothstep(.35,1.05,s+m*.35)*.7); c*=1.45+.25*m; }
+    diffuseColor.rgb=c; } ` + FENDAS(.062, .046, .112, .012, .017, .178, .042),
+};
+const RAIA = { f: s => .262 - .245 * Math.pow(Math.sqrt(s * s + .0016) - .04, .86), r: s => -.248 + .185 * Math.pow(s, 1.5) };   // borda da frente e de trás do disco
+const FEITOS = {   // modelos feitos por código
+  raia_borboleta() {
+    const NX = 96, NZ = 34, part = [], disco = cima => { const P = [], I = [];
+      for (let i = 0; i <= NX; i++) { const u = i / NX * 2 - 1, s = Math.abs(u); let a = RAIA.f(s), b = RAIA.r(s); const m = (a + b) / 2, k = s > .9 ? Math.sqrt(Math.max(0, 1 - ((s - .9) / .1) ** 2)) : 1; a = m + (a - m) * k; b = m + (b - m) * k;
+        for (let j = 0; j <= NZ; j++) { const v = (1 - Math.cos(j / NZ * Math.PI)) / 2, z = a + (b - a) * v, e = Math.pow(4 * v * (1 - v), .55), corpo = Math.exp(-((s / .2) ** 2)) * (.034 + .012 * Math.exp(-(((z - .17) / .07) ** 2))), h = (corpo + .013 * (1 - s * .8)) * e;
+          P.push(u * .5, cima ? h : -h * .38, z); } }
+      for (let i = 0; i < NX; i++) for (let j = 0; j < NZ; j++) { const a = i * (NZ + 1) + j, b = a + NZ + 1; cima ? I.push(a, a + 1, b, b, a + 1, b + 1) : I.push(a, b, a + 1, b, b + 1, a + 1); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals();
+      const n = g.attributes.normal, p = g.attributes.position; if ((n.getY((NX / 2) * (NZ + 1) + (NZ >> 1)) > 0) !== cima) { for (let i = 0; i < I.length; i += 3) [I[i], I[i + 1]] = [I[i + 1], I[i]]; g.setIndex(I); g.computeVertexNormals(); }
+      return g; };
+    part.push(disco(true), disco(false));
+    const add = g => { g.deleteAttribute('uv'); part.push(g); };
+    for (const x of [-1, 1]) { add(new THREE.SphereGeometry(.0105, 14, 10).scale(1, .85, 1.25).translate(x * .046, .043, .178)); add(new THREE.SphereGeometry(.05, 18, 10).scale(.72, .11, .95).rotateY(x * -.35).translate(x * .043, .004, -.248)); }
+    add(new THREE.CylinderGeometry(.0105, .0022, .15, 10, 10).rotateX(Math.PI / 2).translate(0, .009, -.312)); add(new THREE.ConeGeometry(.0028, .034, 5).rotateX(-Math.PI / 2 + .25).translate(0, .021, -.285));
+    const geo = mergeGeometries(part); return { geo, mat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .7, side: THREE.DoubleSide }) };
+  },
+  ourico() {
+    const part = [new THREE.IcosahedronGeometry(.42, 2).scale(1, .68, 1)], up = new V3(0, 1, 0), n = new V3(), q = new THREE.Quaternion(); part[0].deleteAttribute('uv');
+    for (let i = 0; i < 190; i++) { const y = 1 - (i + .5) / 190 * 1.55, r = Math.sqrt(1 - y * y), a = i * 2.39996, L = .46 + .22 * hash(i, 1, 2); n.set(r * Math.cos(a), y + .12, r * Math.sin(a)).normalize();
+      const c = new THREE.ConeGeometry(.026, L, 4, 1, true).translate(0, L / 2, 0); c.deleteAttribute('uv'); q.setFromUnitVectors(up, n); part.push(c.applyQuaternion(q).translate(n.x * .4, n.y * .27, n.z * .4)); }
+    return { geo: mergeGeometries(part.map(g => g.index ? g.toNonIndexed() : g)), mat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .55 }) };
+  },
+};
+PELE.ourico = '{ float r=length(vL.xyz); diffuseColor.rgb=mix(vec3(.016,.010,.014),vec3(.10,.030,.034),smoothstep(.45,1.,r)); }';
 const FISH = 'float s=.5-p.z; p.x+=sin(uT*9.+ph-s*5.)*(.012+.085*s*s);';
 const WING = (w, a) => `float a=abs(p.x); p.y+=sin(uT*${f(w)}+ph-a*3.2)*pow(a,1.5)*${f(a)};`;
 const MOVES = {
-  sargentinho: FISH, marimba: FISH, raia_chita: WING(2.3, .62),
+  sargentinho: FISH, marimba: FISH, frade: FISH, corcoroca: FISH, donzelinha: FISH, borboleta_listrado: FISH, jaguareca: FISH,
+  garoupa: 'float s=.5-p.z; p.x+=sin(uT*3.2+ph-s*4.)*(.008+.06*s*s);', ourico: 'p+=normalize(p+vec3(.001))*0.+vec3(sin(uT*.9+ph+p.y*4.),0.,cos(uT*.7+ph*2.+p.x*4.))*.035*smoothstep(.45,1.,length(p));', raia_chita: WING(2.3, .62),
   raia_borboleta: `float a=abs(p.x), on=smoothstep(27.5,30.,uT); p.y+=sin(uT*2.1-a*3.2)*pow(a,1.5)*mix(.05,.6,on);`,
   tartaruga_verde: 'float a=abs(p.x), m=smoothstep(.2,.5,a)*step(-.1,p.z); p.y+=sin(uT*2.)*m*.26; p.z-=cos(uT*2.)*m*.12;',
   moreia: 'p.x+=sin(uT*1.4-p.z*3.)*.045*smoothstep(-.1,.5,p.z); p.y+=sin(uT*.9)*.03*smoothstep(.1,.5,p.z);',
@@ -146,14 +198,15 @@ const hot = [];   // o que dá para clicar: {pos, r, id}
 const tick = [];  // funções chamadas a cada quadro
 const loader = new GLTFLoader();
 async function animal(id) {
+  if (FEITOS[id]) return FEITOS[id]();
   const g = (await loader.loadAsync(`${id}.glb`)).scene; g.updateMatrixWorld(true);
   let m; g.traverse(o => { if (o.isMesh) m = o; });
   const geo = new THREE.BufferGeometry().setIndex(m.geometry.index);
   for (const k of ['position', 'normal', 'uv']) { const a = m.geometry.attributes[k], n = a.itemSize, F = new Float32Array(a.count * n);
     for (let i = 0; i < a.count; i++) for (let c = 0; c < n; c++) F[i * n + c] = a.getComponent(i, c); geo.setAttribute(k, new THREE.BufferAttribute(F, n)); }
   geo.applyMatrix4(m.matrixWorld);
-  if (id === 'raia_borboleta') geo.rotateX(Math.PI / 2).rotateZ(Math.PI);          // nariz em +Z, costas em +Y
-  if (['sargentinho', 'marimba', 'moreia'].includes(id)) geo.rotateY(-Math.PI / 2);
+  if (!['raia_chita', 'tartaruga_verde', 'polvo'].includes(id))          // nariz em +Z, costas em +Y
+    geo.rotateY(-Math.PI / 2);
   geo.center();
   const mat = new THREE.MeshStandardMaterial({ map: m.material.map, roughness: .62, metalness: 0, side: THREE.DoubleSide });
   return { geo, mat };
@@ -164,24 +217,27 @@ function aim(o, fn, T, maxPitch = .6) {
   const h = Math.hypot(Q.x, Q.z);
   if (h > 1e-3) { o.rotation.set(-clamp(Math.atan2(Q.y, h), -maxPitch, maxPitch), Math.atan2(Q.x, Q.z), 0, 'YXZ'); }
 }
-async function solo(id, routeFn, size, { lag = 0, off = [0, 0, 0], bank = 0 } = {}) {
+async function solo(id, routeFn, size, { lag = 0, off = [0, 0, 0], bank = 0, pouso = 0 } = {}) {
   const { geo, mat } = await cache(id), mm = mat.clone(); mm.map = mat.map; mm.userData = { ph: lag };
-  const o = new THREE.Mesh(geo, aqua(mm, { move: MOVES[id], gain: 1.5 })); o.scale.setScalar(size); o.frustumCulled = false; under.add(o);
+  const o = new THREE.Mesh(geo, aqua(mm, { move: MOVES[id], gain: 1.5, pele: PELE[id] })); o.scale.setScalar(size); o.frustumCulled = false; under.add(o);
   const h = { pos: o.position, r: size * .5, id }; hot.push(h);
   tick.push(T => { const fn = (t, v) => routeFn(t - lag, v).add(M.position.set(...off)); aim(o, fn, T);
-    if (bank) { const y0 = o.rotation.y; fn(T + .7, A); fn(T + .82, B); const dy = Math.atan2(Math.sin(Math.atan2(B.x - A.x, B.z - A.z) - y0), Math.cos(Math.atan2(B.x - A.x, B.z - A.z) - y0)); o.rotation.z = -clamp(dy * bank, -.5, .5); } });
+    if (bank) { const y0 = o.rotation.y; fn(T + .7, A); fn(T + .82, B); const dy = Math.atan2(Math.sin(Math.atan2(B.x - A.x, B.z - A.z) - y0), Math.cos(Math.atan2(B.x - A.x, B.z - A.z) - y0)); o.rotation.z = -clamp(dy * bank, -.5, .5); }
+    if (pouso && T < pouso + 2.5) {   // deitada na areia, já virada para onde vai sair, e decolagem suave
+      const k = smooth(pouso, pouso + 2.5, T); if (T < pouso + .1) { routeFn(pouso + .1, A); routeFn(pouso + .4, B); o.rotation.y = Math.atan2(B.x - A.x, B.z - A.z); }
+      const y = o.rotation.y, mix = (a, b) => a + (b - a) * k; o.rotation.set(mix(-Math.atan(.15 * Math.cos(y)), T < pouso ? 0 : o.rotation.x), y, mix(Math.atan(-.15 * Math.sin(y)), T < pouso + .1 ? 0 : o.rotation.z), 'YXZ'); } });
   return o;
 }
-async function school(id, routeFn, n, size, [rx, ry, rz]) {
+async function school(id, routeFn, n, size, [rx, ry, rz], casa = null, amp = .22) {   // casa: um ponto fixo por peixe, junto da pedra
   const { geo, mat } = await cache(id), g = geo.clone(), F = [];
   for (let i = 0; i < n; i++) { let x, y, z; do { x = rnd() * 2 - 1; y = rnd() * 2 - 1; z = rnd() * 2 - 1; } while (x * x + y * y + z * z > 1);
-    F.push({ o: new V3(x * rx, y * ry, z * rz), ph: rnd() * 6.3, s: size * (.75 + rnd() * .5), w: .4 + rnd() * .5 }); }
+    F.push({ o: casa ? casa[i] : new V3(x * rx, y * ry, z * rz), ph: rnd() * 6.3, s: size * (.75 + rnd() * .5), w: .4 + rnd() * .5 }); if (casa) hot.push(F[i].h = { pos: new V3().copy(casa[i]), r: size * .7, id }); }
   g.setAttribute('aPh', new THREE.InstancedBufferAttribute(new Float32Array(F.map(q => q.ph)), 1));
   const im = new THREE.InstancedMesh(g, aqua(mat.clone(), { move: MOVES[id], inst: true, gain: 1.45 }), n); im.frustumCulled = false; under.add(im);
-  const c = new V3(), hp = { pos: c, r: Math.max(rx, rz) * .7, id }; hot.push(hp);
+  const c = new V3(), hp = { pos: c, r: Math.max(rx, rz) * .7, id }; if (!casa) hot.push(hp);
   tick.push(T => { routeFn(T, c.set(0, 0, 0)).x; c.copy(routeFn(T, new V3()));
     F.forEach((q, i) => {
-      aim(M, (t, v) => { v.copy(routeFn(t, v)); return v.set(v.x + q.o.x + Math.sin(t * q.w + q.ph) * .22, v.y + q.o.y + Math.sin(t * q.w * .8 + q.ph * 2) * .12, v.z + q.o.z + Math.cos(t * q.w + q.ph) * .22); }, T, .35);
+      aim(M, (t, v) => { v.copy(routeFn(t, v)); return v.set(v.x + q.o.x + Math.sin(t * q.w + q.ph) * amp, v.y + q.o.y + Math.sin(t * q.w * .8 + q.ph * 2) * amp * .55, v.z + q.o.z + Math.cos(t * q.w + q.ph) * amp); }, T, .35); if (q.h) q.h.pos.copy(M.position);
       M.scale.setScalar(q.s); M.updateMatrix(); im.setMatrixAt(i, M.matrix); });
     M.scale.setScalar(1); im.instanceMatrix.needsUpdate = true; });
 }
@@ -197,7 +253,7 @@ const OUT = '\n#include <colorspace_fragment>\n';
 
 const PEDRAS = [];
 async function build() {
-  let done = 0; const total = 10, step = p => p.then(v => { $('carga').style.width = ++done / total * 100 + '%'; return v; });
+  let done = 0; const total = 3 + Object.keys(INFO).length, step = p => p.then(v => { $('carga').style.width = ++done / total * 100 + '%'; return v; });
   const [pano, rockT, sandT] = await Promise.all([step(tex('pano.jpg')), step(tex('rocha.jpg', 1)), step(tex('areia.jpg', 1))]);
   U.uPano.value = pano;
   await Promise.all(Object.keys(INFO).map(id => step(cache(id))));
@@ -305,7 +361,7 @@ async function build() {
   await solo('tartaruga_verde', ROUTES.tartaruga, .85, { bank: .7 });
   await solo('raia_chita', ROUTES.chita, 1.9, { bank: .8 });
   await solo('raia_chita', ROUTES.chita, 1.55, { lag: 1.3, off: [1.3, -.45, .5], bank: .8 });
-  await solo('raia_borboleta', ROUTES.borboleta, 2, { bank: .6 });
+  await solo('raia_borboleta', ROUTES.borboleta, 2, { bank: .6, pouso: 28 });
   await school('sargentinho', ROUTES.sarg1, Math.round(22 * n), .19, [1.5, .7, 1.7]);
   await school('sargentinho', ROUTES.sarg2, Math.round(16 * n), .2, [1.3, .7, 1.5]);
   await school('marimba', ROUTES.marimbas, Math.round(26 * n), .28, [1.5, .6, 1.9]);
@@ -313,6 +369,28 @@ async function build() {
     o.scale.setScalar(size); o.position.set(x, topOf(m, x, z) + up, z); o.rotation.y = ry; o.frustumCulled = false; under.add(o); hot.push({ pos: o.position, r: size * .5, id }); };
   await still('moreia', rMor, -3.05, -20.9, 1.15, 1.1, .07);
   await still('polvo', rPol, 3, -25.2, .8, -1.2, .05);
+
+  // moradores das pedras: cada um tem o seu canto, do lado virado para o mergulhador
+  const canto = (n, dist, lo, hi, zs = [-14, -43]) => { const o = []; let k = 0; while (o.length < n && k++ < 20000) { const m = rocks[Math.floor(rnd() * rocks.length)], g = m.geometry, i = Math.floor(rnd() * g.attributes.position.count);
+    nv.fromBufferAttribute(g.attributes.normal, i).transformDirection(m.matrixWorld); pv.fromBufferAttribute(g.attributes.position, i).applyMatrix4(m.matrixWorld);
+    if (nv.y < lo || nv.y > hi || nv.x * -Math.sign(pv.x) < .1 || Math.abs(pv.x) > 7.5 || pv.z > zs[0] || pv.z < zs[1]) continue; const p = pv.clone().addScaledVector(nv, dist);
+    if (p.y > -.8 || p.y < floorY(p.x, p.z) + .2 || Math.abs(p.x) < 1.3 || o.some(q => q.distanceTo(p) < dist * 1.6) || rocks.some(r => { const [a, b] = r.userData.r; return Math.hypot((p.x - r.position.x) / a, (p.y - r.position.y) / b, (p.z - r.position.z) / a) < 1; })) continue; o.push(p); } return o; };
+  const zero = (t, v) => v.set(0, 0, 0), peixes = async (id, n, size, dist, amp, lo = -.1, hi = .95, par = 0) => { let c = canto(n, dist, lo, hi); if (par) c = c.flatMap(p => [p, p.clone().add(new V3(.12, par, .25))]); if (c.length) await school(id, zero, c.length, size, [1, 1, 1], c, amp); };
+  await peixes('donzelinha', phone ? 9 : 16, .14, .32, .15);
+  await peixes('jaguareca', phone ? 4 : 7, .27, .42, .14, -.3, .6);
+  await peixes('borboleta_listrado', phone ? 2 : 4, .17, .5, .24, 0, .95, .1);
+  await peixes('frade', phone ? 1 : 2, .38, .8, .42, 0, .8, .18);
+  await school('corcoroca', ROUTES.corcorocas, Math.round(26 * n), .21, [1, .5, 1.5]);
+  await solo('garoupa', ROUTES.garoupa, .85);
+
+  // ouriços agarrados nas pedras, em grupos
+  { const { geo, mat } = await cache('ourico'), N = phone ? 60 : 130, g = geo.clone(), im = new THREE.InstancedMesh(g, aqua(mat, { move: MOVES.ourico, pele: PELE.ourico, inst: true, gain: 1.7 }), N), ph = new Float32Array(N), up = new V3(0, 1, 0), pts = []; let k = 0, c = 0;
+    while (k < N && c++ < 90000) { const m = rocks[Math.floor(rnd() * rocks.length)], a = m.geometry.attributes, i = Math.floor(rnd() * a.position.count);
+      nv.fromBufferAttribute(a.normal, i).transformDirection(m.matrixWorld); pv.fromBufferAttribute(a.position, i).applyMatrix4(m.matrixWorld);
+      if (nv.y < -.1 || pv.z > -13 || Math.abs(pv.x) > 8 || pv.y > -.9 || pv.y < floorY(pv.x, pv.z) + .05 || noise(pv.x * 1.7 + 9, pv.y * 1.7, pv.z * 1.7) < .57) continue;
+      if (Math.hypot(pv.x + 3.1, pv.z + 21) < .75 || Math.hypot(pv.x - 3, pv.z + 25.2) < .65) continue; const s = .065 + rnd() * .055; if (pts.some(q => q.distanceTo(pv) < s * 1.5)) continue;
+      M.position.copy(pv).addScaledVector(nv, s * .12); M.quaternion.setFromUnitVectors(up, nv); M.rotateY(rnd() * 6); M.scale.setScalar(s); M.updateMatrix(); im.setMatrixAt(k, M.matrix); ph[k++] = rnd() * 6; const w = pv.clone(); pts.push(w); hot.push({ pos: w, r: s * .6, id: 'ourico' }); }
+    M.scale.setScalar(1); M.rotation.set(0, 0, 0); im.count = k; g.setAttribute('aPh', new THREE.InstancedBufferAttribute(ph, 1)); im.frustumCulled = false; under.add(im); window.ouricos = k; }
 }
 
 /* ---------- plaquinha com o nome do animal ---------- */
@@ -470,5 +548,8 @@ window.exportarSom = async () => {
 };
 window.ver = (t, y = 0, p = 0) => { playing = false; T = t; yaw = y; pitch = p; if (snd) { snd.disconnect(); snd = null; } update(t); return rig.position.toArray().map(v => v.toFixed(2)) + ' under ' + U.uUnder.value; };
 
+// foto de perto de um animal, para conferir a anatomia: foto('raia_borboleta', [0,1.5,1], 35)
+window.giro = id => { const h = hot.find(q => q.id === id); const o = under.children.find(c => c.position === h.pos); return o.rotation.toArray().slice(0, 3).map(v => v.toFixed(2)).join(); };
+window.foto = (id, d, t = 20, n = 0) => { window.exporting = true; update(t); const h = hot.filter(q => q.id === id)[n]; rig.position.copy(h.pos).add(A.set(...d)); U.uCam.value.copy(rig.position); for (const fn of tick) fn(t); rig.position.copy(h.pos).add(A.set(...d)); camera.up.set(0, 1, 0); camera.lookAt(h.pos); renderer.render(scene, camera); return h.pos.toArray().map(v => v.toFixed(2)).join(); };
 build().then(() => { for (const t of [20, 12, 0]) { update(t); renderer.render(scene, camera); } $('entrar').disabled = false; $('entrar').textContent = 'Mergulhar'; $('barra').hidden = true; window.pronto = true; renderer.setAnimationLoop(loop); })
   .catch(e => { console.error(e); $('entrar').textContent = 'Não carregou'; $('aviso').textContent = 'Erro ao carregar: ' + e.message; });
